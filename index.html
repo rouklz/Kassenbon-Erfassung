@@ -1,0 +1,734 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Kassenbon-Erfassung</title>
+
+<!-- Fonts: monospace fuer "Kassenbon/Bondrucker"-Anmutung, Sans fuer Lesbarkeit -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+<!-- Microsoft Authentication Library -->
+<script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3/lib/msal-browser.min.js"></script>
+<!-- jsPDF fuer die PDF-Erzeugung im Browser -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+<style>
+  :root{
+    --paper: #FBF8F1;
+    --bg: #EDE7D9;
+    --ink: #2B2620;
+    --ink-soft: #6B6255;
+    --accent: #A85527;
+    --accent-dark: #82401C;
+    --ok: #3F7D58;
+    --warn: #B0413E;
+    --line: #DCD3BF;
+    --radius: 10px;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  *{ box-sizing: border-box; }
+  html,body{ height:100%; }
+  body{
+    margin:0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "IBM Plex Sans", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    min-height: 100vh;
+    display:flex;
+    flex-direction:column;
+  }
+
+  .mono{ font-family:"IBM Plex Mono", ui-monospace, monospace; letter-spacing:.02em; }
+
+  header{
+    padding: calc(16px + var(--safe-top)) 20px 14px;
+    text-align:center;
+  }
+  header .eyebrow{
+    font-size:11px;
+    color: var(--ink-soft);
+    text-transform: uppercase;
+    letter-spacing:.14em;
+  }
+  header h1{
+    margin:4px 0 0;
+    font-size: 19px;
+    font-weight:700;
+  }
+
+  main{
+    flex:1;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    padding: 8px 16px calc(24px + var(--safe-bottom));
+    width:100%;
+  }
+
+  .progress{
+    display:flex;
+    gap:6px;
+    margin: 6px 0 18px;
+    width:100%;
+    max-width:420px;
+  }
+  .progress .seg{
+    flex:1;
+    height:4px;
+    border-radius:2px;
+    background: var(--line);
+    position:relative;
+    overflow:hidden;
+  }
+  .progress .seg.done{ background: var(--accent); }
+  .progress .seg.current{ background: var(--line); }
+  .progress .seg.current::after{
+    content:"";
+    position:absolute; inset:0;
+    background: var(--accent);
+    animation: fillseg 1.1s ease-in-out infinite alternate;
+  }
+  @keyframes fillseg{ from{ width:20%; } to{ width:100%; } }
+  @media (prefers-reduced-motion: reduce){
+    .progress .seg.current::after{ animation:none; width:60%; }
+  }
+
+  .step-label{
+    font-size:11px;
+    color: var(--ink-soft);
+    text-transform:uppercase;
+    letter-spacing:.12em;
+    margin-bottom: 10px;
+    text-align:center;
+  }
+
+  .card{
+    background: var(--paper);
+    width:100%;
+    max-width: 420px;
+    border-radius: var(--radius);
+    box-shadow: 0 1px 2px rgba(43,38,32,.06), 0 8px 24px rgba(43,38,32,.10);
+    position:relative;
+    padding: 26px 22px 22px;
+    margin-top: 8px;
+  }
+  .card::before{
+    content:"";
+    position:absolute;
+    top:-9px; left:0; right:0; height:12px;
+    background: var(--paper);
+    clip-path: polygon(
+      0% 12px, 4% 2px, 8% 12px, 12% 2px, 16% 12px, 20% 2px, 24% 12px, 28% 2px,
+      32% 12px, 36% 2px, 40% 12px, 44% 2px, 48% 12px, 52% 2px, 56% 12px, 60% 2px,
+      64% 12px, 68% 2px, 72% 12px, 76% 2px, 80% 12px, 84% 2px, 88% 12px, 92% 2px,
+      96% 12px, 100% 2px, 100% 100%, 0 100%);
+  }
+
+  .card h2{
+    font-size:17px;
+    margin: 0 0 6px;
+  }
+  .card p.hint{
+    color: var(--ink-soft);
+    font-size:14px;
+    line-height:1.5;
+    margin: 0 0 18px;
+  }
+
+  .btn{
+    display:flex; align-items:center; justify-content:center; gap:8px;
+    width:100%;
+    padding: 15px 18px;
+    font-size:15.5px;
+    font-weight:600;
+    border-radius: 8px;
+    border: none;
+    cursor:pointer;
+    font-family: inherit;
+    transition: transform .05s ease, background .15s ease, opacity .15s ease;
+  }
+  .btn:active{ transform: scale(0.98); }
+  .btn:focus-visible{ outline: 3px solid var(--accent-dark); outline-offset:2px; }
+  .btn-primary{ background: var(--accent); color:#fff; }
+  .btn-primary:hover{ background: var(--accent-dark); }
+  .btn-primary:disabled{ opacity:.5; cursor:default; }
+  .btn-secondary{ background: transparent; color: var(--ink); border: 1.5px solid var(--line); }
+  .btn-secondary:hover{ border-color: var(--accent); color: var(--accent-dark); }
+
+  .btn-row{ display:flex; gap:10px; margin-top: 8px; }
+  .btn-row .btn{ margin-top:0; }
+
+  .stack > * + *{ margin-top: 12px; }
+
+  video, .preview-img{
+    width:100%;
+    border-radius: 8px;
+    background:#000;
+    display:block;
+  }
+  .preview-img{ background: var(--line); object-fit:contain; }
+
+  .camera-wrap{ position:relative; }
+  .shutter{
+    position:absolute; left:50%; bottom:14px; transform:translateX(-50%);
+    width:62px; height:62px; border-radius:50%;
+    background:#fff; border:4px solid rgba(255,255,255,.5);
+    box-shadow: 0 2px 10px rgba(0,0,0,.35);
+  }
+  .shutter:active{ transform:translateX(-50%) scale(0.92); }
+
+  .quality-banner{
+    display:flex; align-items:flex-start; gap:10px;
+    padding: 12px 14px;
+    border-radius: 8px;
+    font-size: 14px;
+    line-height:1.4;
+  }
+  .quality-banner.ok{ background:#EAF3EC; color: var(--ok); }
+  .quality-banner.warn{ background:#F7EAE9; color: var(--warn); }
+  .quality-banner .dot{ font-size:16px; line-height:1; margin-top:1px; }
+
+  .company-btn{
+    width:100%;
+    text-align:left;
+    padding: 16px 16px;
+    border-radius: 8px;
+    border: 1.5px solid var(--line);
+    background: #fff;
+    font-family: inherit;
+    font-size:15.5px;
+    font-weight:600;
+    color: var(--ink);
+    cursor:pointer;
+    display:flex; align-items:center; justify-content:space-between;
+  }
+  .company-btn:hover{ border-color: var(--accent); }
+  .company-btn:focus-visible{ outline: 3px solid var(--accent-dark); outline-offset:2px; }
+  .company-btn .arrow{ color: var(--accent); font-family:"IBM Plex Mono", monospace; }
+
+  .status-block{
+    text-align:center;
+    padding: 10px 0 4px;
+  }
+  .status-block .big-icon{
+    font-size: 38px;
+    margin-bottom: 6px;
+  }
+  .spinner{
+    width:34px; height:34px;
+    border-radius:50%;
+    border: 3px solid var(--line);
+    border-top-color: var(--accent);
+    margin: 4px auto 14px;
+    animation: spin .8s linear infinite;
+  }
+  @keyframes spin{ to{ transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce){ .spinner{ animation-duration: 2s; } }
+
+  .filename-tag{
+    display:inline-block;
+    margin-top: 10px;
+    padding: 6px 10px;
+    background: var(--bg);
+    border-radius: 6px;
+    font-size: 12.5px;
+    color: var(--ink-soft);
+    word-break: break-all;
+  }
+
+  .error-box{
+    background:#F7EAE9;
+    color: var(--warn);
+    border-radius: 8px;
+    padding: 12px 14px;
+    font-size: 13.5px;
+    line-height:1.5;
+    margin-top: 14px;
+  }
+
+  footer{
+    text-align:center;
+    padding: 10px 0 calc(14px + var(--safe-bottom));
+    font-size: 11.5px;
+    color: var(--ink-soft);
+  }
+
+  .hidden{ display:none !important; }
+  canvas{ display:none; }
+
+  a.link-btn{
+    color: var(--ink-soft);
+    font-size: 13px;
+    text-decoration: underline;
+    text-align:center;
+    display:block;
+    margin-top: 14px;
+    cursor:pointer;
+    background:none; border:none; font-family:inherit;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="eyebrow mono">Zentrale &middot; Buchhaltung</div>
+  <h1>Kassenbon-Erfassung</h1>
+</header>
+
+<main>
+
+  <!-- LOGIN -->
+  <section id="step-login" class="step">
+    <div class="card stack">
+      <h2>Anmelden</h2>
+      <p class="hint">Melde dich mit deinem Microsoft-Konto an, um Kassenbons direkt in OneDrive abzulegen.</p>
+      <button class="btn btn-primary" id="btn-login">Mit Microsoft anmelden</button>
+      <div id="login-error" class="error-box hidden"></div>
+    </div>
+  </section>
+
+  <!-- CAPTURE -->
+  <section id="step-capture" class="step hidden">
+    <div class="progress">
+      <div class="seg current" data-seg="1"></div>
+      <div class="seg" data-seg="2"></div>
+      <div class="seg" data-seg="3"></div>
+      <div class="seg" data-seg="4"></div>
+    </div>
+    <div class="step-label mono">Schritt 1 von 4 &middot; Foto</div>
+    <div class="card stack">
+      <h2>Bon fotografieren</h2>
+      <p class="hint">Bon flach hinlegen, gut ausleuchten und ganz im Bild einrahmen.</p>
+      <div class="camera-wrap">
+        <video id="video" autoplay playsinline muted></video>
+        <button class="shutter" id="btn-shutter" aria-label="Foto aufnehmen"></button>
+      </div>
+      <input type="file" id="file-fallback" accept="image/*" capture="environment" class="hidden" />
+      <button class="btn btn-secondary hidden" id="btn-use-fallback">Foto stattdessen ueber Datei-Auswahl aufnehmen</button>
+      <div id="camera-error" class="error-box hidden"></div>
+    </div>
+  </section>
+
+  <!-- REVIEW / QUALITY -->
+  <section id="step-review" class="step hidden">
+    <div class="progress">
+      <div class="seg done" data-seg="1"></div>
+      <div class="seg current" data-seg="2"></div>
+      <div class="seg" data-seg="3"></div>
+      <div class="seg" data-seg="4"></div>
+    </div>
+    <div class="step-label mono">Schritt 2 von 4 &middot; Pruefung</div>
+    <div class="card stack">
+      <h2>Bild pruefen</h2>
+      <img id="preview-img" class="preview-img" alt="Aufgenommener Kassenbon" />
+      <div id="quality-banner" class="quality-banner"></div>
+      <div class="btn-row">
+        <button class="btn btn-secondary" id="btn-retake">Erneut aufnehmen</button>
+        <button class="btn btn-primary" id="btn-accept">Weiter</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- COMPANY -->
+  <section id="step-company" class="step hidden">
+    <div class="progress">
+      <div class="seg done" data-seg="1"></div>
+      <div class="seg done" data-seg="2"></div>
+      <div class="seg current" data-seg="3"></div>
+      <div class="seg" data-seg="4"></div>
+    </div>
+    <div class="step-label mono">Schritt 3 von 4 &middot; Gesellschaft</div>
+    <div class="card stack" id="company-list">
+      <h2>Gesellschaft waehlen</h2>
+      <p class="hint">Zu welcher Gesellschaft gehoert dieser Bon?</p>
+      <!-- company buttons injected by JS -->
+    </div>
+  </section>
+
+  <!-- UPLOAD / STATUS -->
+  <section id="step-status" class="step hidden">
+    <div class="progress">
+      <div class="seg done" data-seg="1"></div>
+      <div class="seg done" data-seg="2"></div>
+      <div class="seg done" data-seg="3"></div>
+      <div class="seg current" data-seg="4"></div>
+    </div>
+    <div class="step-label mono" id="status-step-label">Schritt 4 von 4 &middot; Ablage</div>
+    <div class="card">
+      <div class="status-block" id="status-uploading">
+        <div class="spinner"></div>
+        <p class="hint">PDF wird erstellt und nach OneDrive hochgeladen &hellip;</p>
+      </div>
+      <div class="status-block hidden" id="status-success">
+        <div class="big-icon">&#10003;</div>
+        <h2>Bon abgelegt</h2>
+        <p class="hint" id="success-company-text"></p>
+        <div class="filename-tag mono" id="success-filename"></div>
+        <button class="btn btn-primary" id="btn-next-receipt" style="margin-top:20px;">Naechsten Bon erfassen</button>
+      </div>
+      <div class="status-block hidden" id="status-error">
+        <div class="big-icon">&#33;</div>
+        <h2>Hochladen fehlgeschlagen</h2>
+        <div class="error-box" id="upload-error-text"></div>
+        <div class="btn-row" style="margin-top:16px;">
+          <button class="btn btn-secondary" id="btn-retry-company">Zurueck</button>
+          <button class="btn btn-primary" id="btn-retry-upload">Erneut versuchen</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer>Interne Anwendung &middot; Bilder werden nicht dauerhaft im Browser gespeichert</footer>
+
+<canvas id="capture-canvas"></canvas>
+
+<script>
+/* ============================================================
+   KONFIGURATION - HIER ANPASSEN
+   ============================================================ */
+const msalConfig = {
+  auth: {
+    clientId: "e867296c-880e-443f-9155-fcc117cadeb9",          // Anwendungs-(Client-)ID aus der Azure-App-Registrierung
+    authority: "https://login.microsoftonline.com/885dbee5-400b-4efb-9053-edbd9fc3ecb3", // Verzeichnis-(Tenant-)ID
+    redirectUri: window.location.origin + window.location.pathname
+  },
+  cache: { cacheLocation: "sessionStorage" }
+};
+
+const GRAPH_SCOPES = ["Files.ReadWrite"];
+const BASE_FOLDER = "Kassenbons";
+
+const COMPANIES = [
+  { name: "Janova GmbH", folder: "Kassenbons Janova GmbH" },
+  { name: "VAAIR Airport GmbH", folder: "Kassenbons VAAIR Airport GmbH" }
+];
+
+/* ============================================================
+   STATE
+   ============================================================ */
+let msalInstance;
+let activeAccount = null;
+let mediaStream = null;
+let capturedCanvasDataUrl = null; // fuer Vorschau
+let capturedCanvas = null;        // volle Aufloesung fuer PDF-Erstellung
+
+/* ============================================================
+   NAVIGATION ZWISCHEN SCHRITTEN
+   ============================================================ */
+function showStep(id){
+  document.querySelectorAll(".step").forEach(el => el.classList.add("hidden"));
+  document.getElementById(id).classList.remove("hidden");
+}
+
+/* ============================================================
+   MSAL LOGIN
+   ============================================================ */
+async function initMsal(){
+  msalInstance = new msal.PublicClientApplication(msalConfig);
+  await msalInstance.initialize();
+  const accounts = msalInstance.getAllAccounts();
+  if (accounts.length > 0){
+    activeAccount = accounts[0];
+    msalInstance.setActiveAccount(activeAccount);
+    startCaptureFlow();
+  }
+}
+
+async function handleLogin(){
+  const errBox = document.getElementById("login-error");
+  errBox.classList.add("hidden");
+  try{
+    const result = await msalInstance.loginPopup({ scopes: GRAPH_SCOPES });
+    activeAccount = result.account;
+    msalInstance.setActiveAccount(activeAccount);
+    startCaptureFlow();
+  } catch(e){
+    errBox.textContent = "Anmeldung fehlgeschlagen. Bitte erneut versuchen. (" + (e && e.message ? e.message : "unbekannter Fehler") + ")";
+    errBox.classList.remove("hidden");
+  }
+}
+
+async function getAccessToken(){
+  try{
+    const res = await msalInstance.acquireTokenSilent({ scopes: GRAPH_SCOPES, account: activeAccount });
+    return res.accessToken;
+  } catch(e){
+    const res = await msalInstance.acquireTokenPopup({ scopes: GRAPH_SCOPES });
+    return res.accessToken;
+  }
+}
+
+/* ============================================================
+   KAMERA
+   ============================================================ */
+async function startCaptureFlow(){
+  showStep("step-capture");
+  const video = document.getElementById("video");
+  const camError = document.getElementById("camera-error");
+  const fallbackBtn = document.getElementById("btn-use-fallback");
+  camError.classList.add("hidden");
+  fallbackBtn.classList.add("hidden");
+  video.classList.remove("hidden");
+  document.getElementById("btn-shutter").classList.remove("hidden");
+
+  try{
+    mediaStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: "environment" } },
+      audio: false
+    });
+    video.srcObject = mediaStream;
+  } catch(e){
+    // Kamera-Stream nicht verfuegbar -> auf Datei-Auswahl (funktioniert auf praktisch jedem Handy-Browser)
+    video.classList.add("hidden");
+    document.getElementById("btn-shutter").classList.add("hidden");
+    fallbackBtn.classList.remove("hidden");
+    camError.textContent = "Kamera-Vorschau nicht verfuegbar. Nutze stattdessen die Datei-Auswahl deines Handys.";
+    camError.classList.remove("hidden");
+  }
+}
+
+function stopCamera(){
+  if (mediaStream){
+    mediaStream.getTracks().forEach(t => t.stop());
+    mediaStream = null;
+  }
+}
+
+function captureFromVideo(){
+  const video = document.getElementById("video");
+  const canvas = document.getElementById("capture-canvas");
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  canvas.getContext("2d").drawImage(video, 0, 0);
+  onImageCaptured(canvas);
+}
+
+function captureFromFile(file){
+  const img = new Image();
+  img.onload = () => {
+    const canvas = document.getElementById("capture-canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    canvas.getContext("2d").drawImage(img, 0, 0);
+    onImageCaptured(canvas);
+  };
+  img.src = URL.createObjectURL(file);
+}
+
+function onImageCaptured(canvas){
+  stopCamera();
+  // Kopie fuer spaetere PDF-Erstellung anlegen (Original-Canvas wird beim naechsten Foto ueberschrieben)
+  capturedCanvas = document.createElement("canvas");
+  capturedCanvas.width = canvas.width;
+  capturedCanvas.height = canvas.height;
+  capturedCanvas.getContext("2d").drawImage(canvas, 0, 0);
+  capturedCanvasDataUrl = capturedCanvas.toDataURL("image/jpeg", 0.9);
+
+  document.getElementById("preview-img").src = capturedCanvasDataUrl;
+  runQualityCheck(capturedCanvas);
+  showStep("step-review");
+}
+
+/* ============================================================
+   BILDQUALITAETSPRUEFUNG (Schaerfe / Belichtung, clientseitig)
+   ============================================================ */
+function analyzeImageQuality(sourceCanvas){
+  const sw = 220;
+  const sh = Math.max(1, Math.round(sw * sourceCanvas.height / sourceCanvas.width));
+  const sample = document.createElement("canvas");
+  sample.width = sw; sample.height = sh;
+  sample.getContext("2d").drawImage(sourceCanvas, 0, 0, sw, sh);
+  const data = sample.getContext("2d").getImageData(0, 0, sw, sh).data;
+
+  const gray = new Float32Array(sw * sh);
+  let brightnessSum = 0;
+  for (let i = 0; i < sw * sh; i++){
+    const r = data[i*4], g = data[i*4+1], b = data[i*4+2];
+    const l = 0.299*r + 0.587*g + 0.114*b;
+    gray[i] = l;
+    brightnessSum += l;
+  }
+  const brightness = brightnessSum / (sw*sh);
+
+  let lapSum = 0, lapSumSq = 0, count = 0;
+  for (let y = 1; y < sh - 1; y++){
+    for (let x = 1; x < sw - 1; x++){
+      const idx = y*sw + x;
+      const lap = 4*gray[idx] - gray[idx-1] - gray[idx+1] - gray[idx-sw] - gray[idx+sw];
+      lapSum += lap; lapSumSq += lap*lap; count++;
+    }
+  }
+  const mean = lapSum / count;
+  const sharpness = (lapSumSq / count) - (mean*mean);
+
+  return { brightness, sharpness };
+}
+
+function runQualityCheck(canvas){
+  const { brightness, sharpness } = analyzeImageQuality(canvas);
+  const banner = document.getElementById("quality-banner");
+  const issues = [];
+  if (brightness < 55) issues.push("Bild wirkt zu dunkel");
+  if (brightness > 242) issues.push("Bild wirkt ueberbelichtet");
+  if (sharpness < 12) issues.push("Bild wirkt unscharf");
+
+  if (issues.length === 0){
+    banner.className = "quality-banner ok";
+    banner.innerHTML = '<span class="dot">&#10003;</span><span>Bildqualitaet sieht gut aus.</span>';
+  } else {
+    banner.className = "quality-banner warn";
+    banner.innerHTML = '<span class="dot">&#33;</span><span>' + issues.join(", ") + '. Du kannst trotzdem fortfahren oder das Foto erneut aufnehmen.</span>';
+  }
+}
+
+/* ============================================================
+   GESELLSCHAFTS-AUSWAHL
+   ============================================================ */
+function renderCompanyButtons(){
+  const container = document.getElementById("company-list");
+  container.querySelectorAll(".company-btn").forEach(b => b.remove());
+  COMPANIES.forEach(c => {
+    const btn = document.createElement("button");
+    btn.className = "company-btn";
+    btn.innerHTML = '<span>' + c.name + '</span><span class="arrow">&rarr;</span>';
+    btn.addEventListener("click", () => startUpload(c));
+    container.appendChild(btn);
+  });
+}
+
+/* ============================================================
+   PDF-ERSTELLUNG
+   ============================================================ */
+function buildPdfBlob(canvas){
+  const { jsPDF } = window.jspdf;
+  const imgData = canvas.toDataURL("image/jpeg", 0.85);
+  const orientation = canvas.height >= canvas.width ? "portrait" : "landscape";
+  const pdf = new jsPDF({ orientation, unit: "pt", format: "a4" });
+  const pageW = pdf.internal.pageSize.getWidth();
+  const pageH = pdf.internal.pageSize.getHeight();
+  const ratio = Math.min(pageW / canvas.width, pageH / canvas.height);
+  const w = canvas.width * ratio;
+  const h = canvas.height * ratio;
+  const x = (pageW - w) / 2;
+  const y = (pageH - h) / 2;
+  pdf.addImage(imgData, "JPEG", x, y, w, h);
+  return pdf.output("blob");
+}
+
+function buildFilename(companyName){
+  const now = new Date();
+  const pad = n => String(n).padStart(2, "0");
+  const stamp = now.getFullYear() + "-" + pad(now.getMonth()+1) + "-" + pad(now.getDate())
+    + "_" + pad(now.getHours()) + "-" + pad(now.getMinutes()) + "-" + pad(now.getSeconds());
+  const safe = companyName.replace(/[^a-zA-Z0-9]+/g, "_");
+  return "Kassenbon_" + safe + "_" + stamp + ".pdf";
+}
+
+/* ============================================================
+   UPLOAD NACH ONEDRIVE (Microsoft Graph)
+   ============================================================ */
+async function uploadToOneDrive(blob, folderName, filename){
+  const token = await getAccessToken();
+  const encFolder = encodeURIComponent(folderName);
+  const encFile = encodeURIComponent(filename);
+
+  // 1. Versuch: eigenes OneDrive (funktioniert, wenn "Kassenbons" im eigenen Laufwerk liegt)
+  let res = await fetch(
+    "https://graph.microsoft.com/v1.0/me/drive/root:/" + BASE_FOLDER + "/" + encFolder + ":/" + encFile + ":/content",
+    { method: "PUT", headers: { Authorization: "Bearer " + token, "Content-Type": "application/pdf" }, body: blob }
+  );
+  if (res.ok) return;
+
+  if (res.status === 404){
+    // 2. Versuch: Ordner ist mit diesem Konto geteilt worden
+    const sharedRes = await fetch("https://graph.microsoft.com/v1.0/me/drive/sharedWithMe", {
+      headers: { Authorization: "Bearer " + token }
+    });
+    if (!sharedRes.ok) throw new Error("Geteilte Ordner konnten nicht abgerufen werden.");
+    const sharedData = await sharedRes.json();
+    const item = (sharedData.value || []).find(i => i.name === BASE_FOLDER && i.remoteItem);
+    if (!item) throw new Error('Der geteilte Ordner "' + BASE_FOLDER + '" wurde nicht gefunden. Bitte pruefen, ob er mit diesem Konto geteilt wurde.');
+    const driveId = item.remoteItem.parentReference.driveId;
+    const itemId = item.remoteItem.id;
+    const res2 = await fetch(
+      "https://graph.microsoft.com/v1.0/drives/" + driveId + "/items/" + itemId + ":/" + encFolder + "/" + encFile + ":/content",
+      { method: "PUT", headers: { Authorization: "Bearer " + token, "Content-Type": "application/pdf" }, body: blob }
+    );
+    if (!res2.ok) throw new Error("Hochladen in den geteilten Ordner ist fehlgeschlagen (Status " + res2.status + ").");
+    return;
+  }
+
+  throw new Error("Hochladen fehlgeschlagen (Status " + res.status + ").");
+}
+
+let pendingCompany = null;
+let pendingFilename = null;
+let pendingBlob = null;
+
+async function startUpload(company){
+  pendingCompany = company;
+  showStep("step-status");
+  document.getElementById("status-uploading").classList.remove("hidden");
+  document.getElementById("status-success").classList.add("hidden");
+  document.getElementById("status-error").classList.add("hidden");
+
+  try{
+    pendingBlob = buildPdfBlob(capturedCanvas);
+    pendingFilename = buildFilename(company.name);
+    await uploadToOneDrive(pendingBlob, company.folder, pendingFilename);
+
+    document.getElementById("status-uploading").classList.add("hidden");
+    document.getElementById("status-success").classList.remove("hidden");
+    document.getElementById("success-company-text").textContent = "Abgelegt fuer " + company.name + ".";
+    document.getElementById("success-filename").textContent = pendingFilename;
+  } catch(e){
+    document.getElementById("status-uploading").classList.add("hidden");
+    document.getElementById("status-error").classList.remove("hidden");
+    document.getElementById("upload-error-text").textContent = (e && e.message) ? e.message : "Unbekannter Fehler beim Hochladen.";
+  }
+}
+
+async function retryUpload(){
+  if (pendingCompany) await startUpload(pendingCompany);
+}
+
+function resetForNextReceipt(){
+  capturedCanvas = null;
+  capturedCanvasDataUrl = null;
+  pendingCompany = null;
+  pendingFilename = null;
+  pendingBlob = null;
+  startCaptureFlow();
+}
+
+/* ============================================================
+   EVENT-BINDINGS
+   ============================================================ */
+document.getElementById("btn-login").addEventListener("click", handleLogin);
+document.getElementById("btn-shutter").addEventListener("click", captureFromVideo);
+document.getElementById("btn-use-fallback").addEventListener("click", () => document.getElementById("file-fallback").click());
+document.getElementById("file-fallback").addEventListener("change", (e) => {
+  if (e.target.files && e.target.files[0]) captureFromFile(e.target.files[0]);
+});
+document.getElementById("btn-retake").addEventListener("click", startCaptureFlow);
+document.getElementById("btn-accept").addEventListener("click", () => {
+  renderCompanyButtons();
+  showStep("step-company");
+});
+document.getElementById("btn-retry-upload").addEventListener("click", retryUpload);
+document.getElementById("btn-retry-company").addEventListener("click", () => showStep("step-company"));
+document.getElementById("btn-next-receipt").addEventListener("click", resetForNextReceipt);
+
+showStep("step-login");
+initMsal();
+</script>
+</body>
+</html>
