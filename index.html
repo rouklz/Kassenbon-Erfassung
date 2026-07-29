@@ -397,7 +397,7 @@
 const msalConfig = {
   auth: {
     clientId: "e867296c-880e-443f-9155-fcc117cadeb9",          // Anwendungs-(Client-)ID aus der Azure-App-Registrierung
-    authority: "https://login.microsoftonline.com/885dbee5-400b-4efb-9053-edbd9fc3ecb3", // Verzeichnis-(Tenant-)ID
+    authority: "https://login.microsoftonline.com/https://login.microsoftonline.com/885dbee5-400b-4efb-9053-edbd9fc3ecb3", // Verzeichnis-(Tenant-)ID
     redirectUri: window.location.origin + window.location.pathname
   },
   cache: { cacheLocation: "sessionStorage" }
@@ -640,32 +640,37 @@ async function uploadToOneDrive(blob, folderName, filename){
   const encFolder = encodeURIComponent(folderName);
   const encFile = encodeURIComponent(filename);
 
-  // 1. Versuch: eigenes OneDrive (funktioniert, wenn "Kassenbons" im eigenen Laufwerk liegt)
-  let res = await fetch(
+  // 1. Zuerst pruefen, ob es einen mit diesem Konto GETEILTEN "Kassenbons"-Ordner gibt.
+  //    Das hat Vorraang vor dem eigenen OneDrive, damit ein zufaellig gleichnamiger,
+  //    aber falscher eigener Ordner nicht versehentlich benutzt wird.
+  const sharedRes = await fetch("https://graph.microsoft.com/v1.0/me/drive/sharedWithMe", {
+    headers: { Authorization: "Bearer " + token }
+  });
+  if (sharedRes.ok){
+    const sharedData = await sharedRes.json();
+    const item = (sharedData.value || []).find(i => i.name === BASE_FOLDER && i.remoteItem);
+    if (item){
+      const driveId = item.remoteItem.parentReference.driveId;
+      const itemId = item.remoteItem.id;
+      const resShared = await fetch(
+        "https://graph.microsoft.com/v1.0/drives/" + driveId + "/items/" + itemId + ":/" + encFolder + "/" + encFile + ":/content",
+        { method: "PUT", headers: { Authorization: "Bearer " + token, "Content-Type": "application/pdf" }, body: blob }
+      );
+      if (!resShared.ok) throw new Error("Hochladen in den geteilten Ordner ist fehlgeschlagen (Status " + resShared.status + ").");
+      return;
+    }
+  }
+
+  // 2. Kein geteilter Ordner gefunden -> eigenes OneDrive versuchen (Fall: Eigentuemer des Ordners)
+  const res = await fetch(
     "https://graph.microsoft.com/v1.0/me/drive/root:/" + BASE_FOLDER + "/" + encFolder + "/" + encFile + ":/content",
     { method: "PUT", headers: { Authorization: "Bearer " + token, "Content-Type": "application/pdf" }, body: blob }
   );
   if (res.ok) return;
 
   if (res.status === 404){
-    // 2. Versuch: Ordner ist mit diesem Konto geteilt worden
-    const sharedRes = await fetch("https://graph.microsoft.com/v1.0/me/drive/sharedWithMe", {
-      headers: { Authorization: "Bearer " + token }
-    });
-    if (!sharedRes.ok) throw new Error("Geteilte Ordner konnten nicht abgerufen werden.");
-    const sharedData = await sharedRes.json();
-    const item = (sharedData.value || []).find(i => i.name === BASE_FOLDER && i.remoteItem);
-    if (!item) throw new Error('Der geteilte Ordner "' + BASE_FOLDER + '" wurde nicht gefunden. Bitte pruefen, ob er mit diesem Konto geteilt wurde.');
-    const driveId = item.remoteItem.parentReference.driveId;
-    const itemId = item.remoteItem.id;
-    const res2 = await fetch(
-      "https://graph.microsoft.com/v1.0/drives/" + driveId + "/items/" + itemId + ":/" + encFolder + "/" + encFile + ":/content",
-      { method: "PUT", headers: { Authorization: "Bearer " + token, "Content-Type": "application/pdf" }, body: blob }
-    );
-    if (!res2.ok) throw new Error("Hochladen in den geteilten Ordner ist fehlgeschlagen (Status " + res2.status + ").");
-    return;
+    throw new Error('Der Ordner "' + BASE_FOLDER + '" wurde weder im eigenen OneDrive noch als geteilter Ordner gefunden. Bitte pruefen, ob er freigegeben wurde.');
   }
-
   throw new Error("Hochladen fehlgeschlagen (Status " + res.status + ").");
 }
 
